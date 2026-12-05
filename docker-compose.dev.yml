@@ -1,0 +1,60 @@
+# Development stack: hot-reloading frontend (3000) + auto-restarting backend (8001)
+# + Selenium standalone Chrome. LM Studio runs on the HOST machine.
+#
+#   docker compose -f docker-compose.dev.yml up --build
+#
+# Selenium's live browser view (noVNC) is at http://localhost:7900 (password: secret).
+services:
+  selenium:
+    image: selenium/standalone-chrome:latest
+    shm_size: 2gb
+    ports:
+      - "4444:4444"
+      - "7900:7900"
+    environment:
+      - SE_NODE_MAX_SESSIONS=2
+      - SE_NODE_OVERRIDE_MAX_SESSIONS=true
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4444/wd/hub/status"]
+      interval: 10s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_DEV: "true"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+    ports:
+      - "8001:8001"
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      - LM_STUDIO_API_BASE_URL=${LM_STUDIO_API_BASE_URL:-http://host.docker.internal:1234/v1}
+      - GEMMA_VISION_API_URL=${GEMMA_VISION_API_URL:-http://host.docker.internal:1234/v1}
+      - SELENIUM_REMOTE_URL=http://selenium:4444/wd/hub
+      - SCREENSHOT_DIR=/app/screenshots
+      - CORS_ORIGINS=http://localhost:3000,http://localhost:5173
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend:/app
+      - ./screenshots:/app/screenshots
+    depends_on:
+      selenium:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_URL=http://localhost:8001
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend

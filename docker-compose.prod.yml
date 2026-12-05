@@ -1,0 +1,46 @@
+# Production stack: nginx-served frontend on 3000 (proxying /api -> backend),
+# FastAPI on 8000, Selenium standalone Chrome. LM Studio runs on the HOST machine.
+#
+#   docker compose -f docker-compose.prod.yml up --build -d
+services:
+  selenium:
+    image: selenium/standalone-chrome:latest
+    shm_size: 2gb
+    environment:
+      - SE_NODE_MAX_SESSIONS=2
+      - SE_NODE_OVERRIDE_MAX_SESSIONS=true
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4444/wd/hub/status"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      - LM_STUDIO_API_BASE_URL=${LM_STUDIO_API_BASE_URL:-http://host.docker.internal:1234/v1}
+      - GEMMA_VISION_API_URL=${GEMMA_VISION_API_URL:-http://host.docker.internal:1234/v1}
+      - SELENIUM_REMOTE_URL=http://selenium:4444/wd/hub
+      - SCREENSHOT_DIR=/app/screenshots
+      - CORS_ORIGINS=http://localhost:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./screenshots:/app/screenshots
+    depends_on:
+      selenium:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
